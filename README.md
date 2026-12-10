@@ -20,38 +20,13 @@ Finish signing in through the separate browser window. Data loads automatically
 and refreshes every 10 minutes while the dashboard is visible.
 
 Optional settings: `ID4_PORT` (default `8080`) and `VW_BROWSER` (browser executable).
-Choose Firefox with `VW_BROWSER=firefox cargo run`; no geckodriver is needed.
-Any modern browser can display the dashboard. Stop the server with Ctrl+C.
+Choose Firefox with `VW_BROWSER=firefox cargo run`
 
-## Important notes
 
-- Read-only: no vehicle commands are sent.
-- Measurements may be old. Refreshing does not force the car to send new data.
-- The health summary uses reported warnings and service intervals, not a full
-  vehicle diagnostic.
-- The session cookie is stored in plaintext at `/tmp/id4/vw-connect-no.cookie`,
-  with owner-only access and no keyring. Never share or commit it.
-  Sign in again if the session expires or `/tmp` is cleared.
-- Keep the dashboard local; do not expose it publicly.
-
-## Project layout
-
-| Path | Contents |
-| --- | --- |
-| `src/main.rs` | Local server |
-| `src/vw/` | VW login and data |
-| `web/*.html` | HTML pages |
-| `web/assets/` | JavaScript, CSS, and image |
-
-## Development
+## Development commands
 
 ```sh
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
-
-Include browser tests (Chrome/Chromium and Firefox installed):
-`cargo test -- --include-ignored`.
-
-Private project; not affiliated with or endorsed by Volkswagen.

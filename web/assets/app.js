@@ -197,7 +197,7 @@ function renderReadingTime(element, reading) {
 function serviceCondition(data, prefix) {
   let provided = false;
   let invalid = false;
-  let attention = false;
+  let due = false;
   for (const [suffix, maximum] of [["_days", 36_500], ["_km", 2_000_000]]) {
     const value = data[`${prefix}${suffix}`];
     if (value === null || value === undefined) continue;
@@ -207,29 +207,49 @@ function serviceCondition(data, prefix) {
       invalid = true;
       continue;
     }
-    if (value <= 0) attention = true;
+    if (value < 0) return "overdue";
+    if (value === 0) due = true;
   }
-  return attention ? "attention" : invalid ? "unknown" : provided ? "good" : "unavailable";
+  return due ? "due" : invalid ? "unknown" : provided ? "good" : "unavailable";
 }
 
-function healthCondition(report) {
+function healthSummary(report) {
   const lights = report?.warnings?.warningLights;
   if (!Array.isArray(lights) || !report.maintenance ||
       typeof report.maintenance !== "object" || Array.isArray(report.maintenance)) {
-    return "unknown";
+    return { state: "unknown", text: "Ukjent" };
   }
   const inspection = serviceCondition(report.maintenance, "inspectionDue");
   const oilService = serviceCondition(report.maintenance, "oilServiceDue");
-  if (lights.length || inspection === "attention" || oilService === "attention") return "attention";
-  return inspection === "good" && oilService !== "unknown" ? "good" : "unknown";
+  const reasons = [];
+  let unknownLights = 0;
+  for (const light of lights) {
+    const text = typeof light?.text === "string" ? light.text.trim() : "";
+    if (text) reasons.push(text);
+    else unknownLights++;
+  }
+  if (unknownLights) {
+    const count = unknownLights === 1 ? "\u00c9n varsellampe" : `${unknownLights} varsellamper`;
+    reasons.push(`${count} rapportert \u2013 sjekk instrumentpanelet`);
+  }
+  for (const [label, status] of [["Inspeksjon", inspection], ["Oljeservice", oilService]]) {
+    if (status === "overdue") reasons.push(`${label} er p\u00e5 overtid`);
+    else if (status === "due") reasons.push(`${label} er forfalt`);
+  }
+  if (reasons.length) {
+    const text = reasons.map(reason => /[.!?\u2026]$/.test(reason) ? reason : `${reason}.`).join(" ");
+    return { state: "attention", text };
+  }
+  return inspection === "good" && oilService !== "unknown"
+    ? { state: "good", text: "Alt ser bra ut" }
+    : { state: "unknown", text: "Ukjent" };
 }
 
 function renderHealthReport(report, checkedAt, message = "Helserapporten er ikke tilgjengelig.") {
-  const condition = healthCondition(report);
+  const { state: condition, text } = healthSummary(report);
   const summary = byId("health-summary");
   summary.dataset.state = condition;
-  summary.textContent = condition === "good" ? "Alt ser bra ut"
-    : condition === "attention" ? "Noe b\u00f8r sjekkes" : "Ukjent";
+  summary.textContent = text;
   byId("health-status").hidden = !!report && condition !== "unknown";
   if (report && condition === "unknown") {
     byId("health-status").textContent = "Rapporten gir ikke nok gyldige data til \u00e5 bekrefte status.";

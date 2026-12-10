@@ -7,7 +7,12 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{io, process::{Command, Stdio}, time::Duration};
+use std::{
+    cmp::Reverse,
+    io,
+    process::{Command, Stdio},
+    time::Duration,
+};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -81,10 +86,12 @@ impl Browser {
         let mut child = tokio::process::Command::from(command)
             .kill_on_drop(true)
             .spawn()
-            .map_err(|error| io::Error::new(
-                error.kind(),
-                "Could not start Firefox. Check VW_BROWSER and your desktop session.",
-            ))?;
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    "Could not start Firefox. Check VW_BROWSER and your desktop session.",
+                )
+            })?;
         let deadline = Instant::now() + Duration::from_secs(20);
         let connected = timeout_at(deadline, async {
             let stderr = child.stderr.take().ok_or_else(protocol_error)?;
@@ -99,17 +106,22 @@ impl Browser {
             Ok(connected) => connected,
             Err(error) => {
                 if let Err(cleanup) = stop_browser(&mut child).await {
-                    eprintln!("Could not stop the Firefox sign-in instance: {:?}.", cleanup.kind());
+                    eprintln!(
+                        "Could not stop the Firefox sign-in instance: {:?}.",
+                        cleanup.kind()
+                    );
                 }
                 if let Err(cleanup) = profile.close() {
-                    eprintln!("Could not remove the Firefox sign-in profile: {:?}.", cleanup.kind());
+                    eprintln!(
+                        "Could not remove the Firefox sign-in profile: {:?}.",
+                        cleanup.kind()
+                    );
                 }
                 return Err(error);
             }
         };
-        let diagnostics = tokio::spawn(async move {
-            tokio::io::copy(&mut reader, &mut tokio::io::sink()).await
-        });
+        let diagnostics =
+            tokio::spawn(async move { tokio::io::copy(&mut reader, &mut tokio::io::sink()).await });
         let mut browser = Self {
             child,
             bidi,
@@ -132,14 +144,20 @@ impl Browser {
     }
 
     async fn navigate(&mut self, base: &str) -> io::Result<()> {
-        let session = self.bidi.command(
-            "session.new",
-            json!({"capabilities": {"alwaysMatch": {
-                "browserName": "firefox",
-                "acceptInsecureCerts": false
-            }}}),
-        ).await?;
-        if session.get("sessionId").and_then(Value::as_str).is_none_or(str::is_empty)
+        let session = self
+            .bidi
+            .command(
+                "session.new",
+                json!({"capabilities": {"alwaysMatch": {
+                    "browserName": "firefox",
+                    "acceptInsecureCerts": false
+                }}}),
+            )
+            .await?;
+        if session
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
             || session["capabilities"]["browserName"] != "firefox"
             || session["capabilities"]["acceptInsecureCerts"] != false
         {
@@ -151,24 +169,29 @@ impl Browser {
             Some(_) => return Err(protocol_error()),
             None => self.create_context().await?,
         };
-        self.bidi.command(
-            "browsingContext.navigate",
-            json!({
-                "context": self.completion_context,
-                "url": self.completion_url,
-                "wait": "none"
-            }),
-        ).await?;
+        self.bidi
+            .command(
+                "browsingContext.navigate",
+                json!({
+                    "context": self.completion_context,
+                    "url": self.completion_url,
+                    "wait": "none"
+                }),
+            )
+            .await?;
         self.login_context = self.create_context().await?;
-        self.bidi.command(
-            "browsingContext.navigate",
-            json!({"context": self.login_context, "url": base, "wait": "none"}),
-        ).await?;
+        self.bidi
+            .command(
+                "browsingContext.navigate",
+                json!({"context": self.login_context, "url": base, "wait": "none"}),
+            )
+            .await?;
         Ok(())
     }
 
     async fn create_context(&mut self) -> io::Result<String> {
-        self.bidi.command("browsingContext.create", json!({"type": "tab"}))
+        self.bidi
+            .command("browsingContext.create", json!({"type": "tab"}))
             .await?
             .get("context")
             .and_then(Value::as_str)
@@ -178,7 +201,10 @@ impl Browser {
     }
 
     async fn contexts(&mut self) -> io::Result<Vec<Context>> {
-        let result = self.bidi.command("browsingContext.getTree", json!({"maxDepth": 0})).await?;
+        let result = self
+            .bidi
+            .command("browsingContext.getTree", json!({"maxDepth": 0}))
+            .await?;
         let contexts: Contexts = serde_json::from_value(result).map_err(|_| protocol_error())?;
         Ok(contexts.contexts)
     }
@@ -190,13 +216,15 @@ impl LoginBrowser for Browser {
             return Err(cancelled());
         }
         let contexts = self.contexts().await?;
-        let completion = contexts.iter()
+        let completion = contexts
+            .iter()
             .find(|context| context.context == self.completion_context)
             .ok_or_else(cancelled)?;
         if completion.url == format!("{}#cancel", self.completion_url) {
             return Err(cancelled());
         }
-        contexts.into_iter()
+        contexts
+            .into_iter()
             .find(|context| context.context == self.login_context)
             .map(|context| context.url)
             .ok_or_else(cancelled)
@@ -207,10 +235,13 @@ impl LoginBrowser for Browser {
     }
 
     async fn cookies(&mut self, urls: Vec<String>) -> io::Result<Option<HeaderValue>> {
-        let result = self.bidi.command(
-            "storage.getCookies",
-            json!({"partition": {"type": "context", "context": self.login_context}}),
-        ).await?;
+        let result = self
+            .bidi
+            .command(
+                "storage.getCookies",
+                json!({"partition": {"type": "context", "context": self.login_context}}),
+            )
+            .await?;
         scoped_cookies(result, &urls)
     }
 
@@ -220,15 +251,20 @@ impl LoginBrowser for Browser {
             let closing = timeout(
                 Duration::from_secs(3),
                 self.bidi.command("browser.close", json!({})),
-            ).await;
+            )
+            .await;
             if !matches!(closing, Ok(Ok(_))) {
-                eprintln!("Firefox did not confirm sign-in browser shutdown; waiting for it to exit.");
+                eprintln!(
+                    "Firefox did not confirm sign-in browser shutdown; waiting for it to exit."
+                );
             }
         }
         let stopped = stop_browser(&mut self.child).await;
         let drained = match timeout(Duration::from_secs(3), &mut self.diagnostics).await {
             Ok(Ok(Ok(_))) => Ok(()),
-            Ok(_) => Err(io::Error::other("Could not finish reading Firefox diagnostics.")),
+            Ok(_) => Err(io::Error::other(
+                "Could not finish reading Firefox diagnostics.",
+            )),
             Err(_) => {
                 self.diagnostics.abort();
                 Err(io::Error::new(
@@ -259,10 +295,12 @@ impl BiDi {
     async fn command(&mut self, method: &str, params: Value) -> io::Result<Value> {
         timeout(Duration::from_secs(20), self.exchange(method, params))
             .await
-            .unwrap_or_else(|_| Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Firefox did not answer the sign-in command. Update the browser and try again.",
-            )))
+            .unwrap_or_else(|_| {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Firefox did not answer the sign-in command. Update the browser and try again.",
+                ))
+            })
     }
 
     async fn exchange(&mut self, method: &str, params: Value) -> io::Result<Value> {
@@ -272,15 +310,24 @@ impl BiDi {
         if text.len() as u64 > MAX_MESSAGE {
             return Err(protocol_error());
         }
-        self.socket.send(Message::Text(text.into())).await.map_err(|_| protocol_error())?;
+        self.socket
+            .send(Message::Text(text.into()))
+            .await
+            .map_err(|_| protocol_error())?;
         loop {
-            let message = self.socket.next().await
+            let message = self
+                .socket
+                .next()
+                .await
                 .ok_or_else(connection_closed)?
                 .map_err(|_| protocol_error())?;
             let text = match message {
                 Message::Text(text) => text,
                 Message::Ping(bytes) => {
-                    self.socket.send(Message::Pong(bytes)).await.map_err(|_| protocol_error())?;
+                    self.socket
+                        .send(Message::Pong(bytes))
+                        .await
+                        .map_err(|_| protocol_error())?;
                     continue;
                 }
                 Message::Pong(_) => continue,
@@ -295,7 +342,10 @@ impl BiDi {
             {
                 continue;
             }
-            let id = response.get("id").and_then(Value::as_u64).ok_or_else(protocol_error)?;
+            let id = response
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or_else(protocol_error)?;
             if !matches!(kind, Some("success" | "error")) {
                 return Err(protocol_error());
             }
@@ -308,7 +358,8 @@ impl BiDi {
                     _ => protocol_error(),
                 });
             }
-            return response.get("result")
+            return response
+                .get("result")
                 .filter(|result| result.is_object())
                 .cloned()
                 .ok_or_else(protocol_error);
@@ -319,7 +370,10 @@ impl BiDi {
 async fn read_endpoint(reader: &mut (impl AsyncBufRead + Unpin)) -> io::Result<Url> {
     loop {
         let mut line = Vec::new();
-        (&mut *reader).take(4097).read_until(b'\n', &mut line).await?;
+        (&mut *reader)
+            .take(4097)
+            .read_until(b'\n', &mut line)
+            .await?;
         if line.is_empty() {
             return Err(connection_closed());
         }
@@ -348,23 +402,30 @@ async fn read_endpoint(reader: &mut (impl AsyncBufRead + Unpin)) -> io::Result<U
 }
 
 fn scoped_cookies(result: Value, urls: &[String]) -> io::Result<Option<HeaderValue>> {
-    let urls: Vec<Url> = urls.iter()
+    let urls: Vec<Url> = urls
+        .iter()
         .map(|url| Url::parse(url).map_err(|_| protocol_error()))
         .collect::<io::Result<_>>()?;
     let cookies: Cookies = serde_json::from_value(result).map_err(|_| protocol_error())?;
-    let mut cookies: Vec<Cookie> = cookies.cookies.into_iter()
+    let mut cookies: Vec<Cookie> = cookies
+        .cookies
+        .into_iter()
         .filter(|cookie| urls.iter().any(|url| cookie.matches(url)))
         .collect();
-    cookies.sort_by(|a, b| b.path.len().cmp(&a.path.len()));
-    let cookies = cookies.into_iter().map(|cookie| {
-        let value = match cookie.value {
-            BytesValue::String(value) => value,
-            BytesValue::Base64(value) => String::from_utf8(
-                STANDARD.decode(value).map_err(|_| protocol_error())?,
-            ).map_err(|_| protocol_error())?,
-        };
-        Ok(json!({"name": cookie.name, "value": value}))
-    }).collect::<io::Result<Vec<_>>>()?;
+    cookies.sort_by_key(|cookie| Reverse(cookie.path.len()));
+    let cookies = cookies
+        .into_iter()
+        .map(|cookie| {
+            let value = match cookie.value {
+                BytesValue::String(value) => value,
+                BytesValue::Base64(value) => {
+                    String::from_utf8(STANDARD.decode(value).map_err(|_| protocol_error())?)
+                        .map_err(|_| protocol_error())?
+                }
+            };
+            Ok(json!({"name": cookie.name, "value": value}))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
     cookie_header(json!({"cookies": cookies}))
 }
 
@@ -374,8 +435,12 @@ impl Cookie {
             return false;
         };
         let domain_matches = match self.domain.strip_prefix('.') {
-            Some(domain) => host.eq_ignore_ascii_case(domain)
-                || host.to_ascii_lowercase().ends_with(&format!(".{}", domain.to_ascii_lowercase())),
+            Some(domain) => {
+                host.eq_ignore_ascii_case(domain)
+                    || host
+                        .to_ascii_lowercase()
+                        .ends_with(&format!(".{}", domain.to_ascii_lowercase()))
+            }
             None => host.eq_ignore_ascii_case(&self.domain),
         };
         let path_matches = url.path() == self.path
@@ -387,7 +452,9 @@ impl Cookie {
 }
 
 fn protocol_error() -> io::Error {
-    io::Error::other("Firefox returned an unexpected sign-in response. Update Firefox and try again.")
+    io::Error::other(
+        "Firefox returned an unexpected sign-in response. Update Firefox and try again.",
+    )
 }
 
 fn startup_timeout() -> io::Error {
@@ -398,26 +465,30 @@ fn startup_timeout() -> io::Error {
 }
 
 fn connection_closed() -> io::Error {
-    io::Error::new(io::ErrorKind::UnexpectedEof, "Firefox closed the sign-in connection.")
+    io::Error::new(
+        io::ErrorKind::UnexpectedEof,
+        "Firefox closed the sign-in connection.",
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::unix::{FIREFOX_NAMES, authenticated_cookie, complete_login, find_browser};
     use super::*;
-    use super::super::unix::{
-        FIREFOX_NAMES, authenticated_cookie, complete_login, find_browser,
-    };
     use crate::vw::{
         portal::{CONNECT_PATH, MYVOLKSWAGEN_PATH, Portal, VEHICLES_PATH},
         session::SessionStore,
     };
     use axum::{
         Json, Router,
-        http::{HeaderValue as HttpHeaderValue, StatusCode, header},
+        http::{HeaderValue as HttpHeaderValue, header},
         response::{Html, IntoResponse},
         routing::get,
     };
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio_tungstenite::accept_async;
 
     fn cookie(name: &str, domain: &str, path: &str, secure: bool) -> Value {
@@ -447,9 +518,16 @@ mod tests {
         let header = scoped_cookies(result, &urls).unwrap().unwrap();
         assert!(header.is_sensitive());
         assert_eq!(header, "csrf_token=fixture; session=fixture==");
-        assert!(scoped_cookies(json!({"cookies": [
-            cookie("secure", "www.volkswagen.no", "/", true)
-        ]}), &["http://www.volkswagen.no/".to_owned()]).unwrap().is_none());
+        assert!(
+            scoped_cookies(
+                json!({"cookies": [
+                    cookie("secure", "www.volkswagen.no", "/", true)
+                ]}),
+                &["http://www.volkswagen.no/".to_owned()]
+            )
+            .unwrap()
+            .is_none()
+        );
         for result in [
             json!({}),
             json!({"cookies": [{
@@ -461,7 +539,12 @@ mod tests {
                 "secure": true, "value": {"type": "string", "value": "private-details"}
             }]}),
         ] {
-            assert!(!scoped_cookies(result, &urls).unwrap_err().to_string().contains("private-details"));
+            assert!(
+                !scoped_cookies(result, &urls)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("private-details")
+            );
         }
     }
 
@@ -470,7 +553,10 @@ mod tests {
         let mut reader = BufReader::new(
             &b"startup diagnostics\nWebDriver BiDi listening on ws://127.0.0.1:12345\n"[..],
         );
-        assert_eq!(read_endpoint(&mut reader).await.unwrap().as_str(), "ws://127.0.0.1:12345/session");
+        assert_eq!(
+            read_endpoint(&mut reader).await.unwrap().as_str(),
+            "ws://127.0.0.1:12345/session"
+        );
         for endpoint in [
             "ws://attacker.invalid:12345",
             "wss://127.0.0.1:12345",
@@ -481,10 +567,16 @@ mod tests {
             "ws://127.0.0.1:12345/unrelated",
         ] {
             let text = format!("WebDriver BiDi listening on {endpoint}\n");
-            let error = read_endpoint(&mut BufReader::new(text.as_bytes())).await.unwrap_err();
+            let error = read_endpoint(&mut BufReader::new(text.as_bytes()))
+                .await
+                .unwrap_err();
             assert!(!error.to_string().contains("private-details"));
         }
-        assert!(read_endpoint(&mut BufReader::new(&vec![b'x'; 4097][..])).await.is_err());
+        assert!(
+            read_endpoint(&mut BufReader::new(&vec![b'x'; 4097][..]))
+                .await
+                .is_err()
+        );
         assert!(read_endpoint(&mut BufReader::new(&b""[..])).await.is_err());
     }
 
@@ -514,10 +606,20 @@ mod tests {
     #[tokio::test]
     async fn firefox_protocol_handles_events_bounds_and_redacted_errors() {
         let result = protocol_response(vec![
-            Message::Text(json!({"type": "event", "method": "Fixture.event", "params": {}}).to_string().into()),
+            Message::Text(
+                json!({"type": "event", "method": "Fixture.event", "params": {}})
+                    .to_string()
+                    .into(),
+            ),
             Message::Ping(vec![1, 2].into()),
-            Message::Text(json!({"type": "success", "id": 1, "result": {"ok": true}}).to_string().into()),
-        ]).await.unwrap();
+            Message::Text(
+                json!({"type": "success", "id": 1, "result": {"ok": true}})
+                    .to_string()
+                    .into(),
+            ),
+        ])
+        .await
+        .unwrap();
         assert_eq!(result["ok"], true);
         for message in [
             Message::Text(json!({"type": "error", "id": 1, "error": "unknown error", "message": "private-details"}).to_string().into()),
@@ -533,13 +635,17 @@ mod tests {
     }
 
     async fn return_to_portal(browser: &mut Browser, base: &str) {
-        browser.bidi.command(
-            "browsingContext.navigate",
-            json!({
-                "context": browser.login_context,
-                "url": format!("{base}{MYVOLKSWAGEN_PATH}"), "wait": "complete"
-            }),
-        ).await.unwrap();
+        browser
+            .bidi
+            .command(
+                "browsingContext.navigate",
+                json!({
+                    "context": browser.login_context,
+                    "url": format!("{base}{MYVOLKSWAGEN_PATH}"), "wait": "complete"
+                }),
+            )
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -547,56 +653,87 @@ mod tests {
     async fn firefox_login_captures_http_only_scoped_cookies_and_cleans_up() {
         let checks = Arc::new(AtomicUsize::new(0));
         let fixture = Router::new()
-            .route("/start", get(|| async {
-                let mut response = Html("Sign in fixture").into_response();
-                for cookie in [
-                    "session=fixture; HttpOnly; Path=/",
-                    "csrf_token=token; HttpOnly; Path=/app/authproxy",
-                    "connect=fixture; HttpOnly; Path=/app/authproxy/vwag-weconnect/proxy/",
-                    "unrelated=private-details; HttpOnly; Path=/unrelated",
-                ] {
-                    response.headers_mut().append(header::SET_COOKIE, HttpHeaderValue::from_static(cookie));
-                }
-                response
-            }))
-            .route(MYVOLKSWAGEN_PATH, get(|| async { Html("Signed in fixture") }))
-            .route(VEHICLES_PATH, get({
-                let checks = checks.clone();
-                move |request: axum::extract::Request| {
-                    checks.fetch_add(1, Ordering::SeqCst);
-                    async move {
-                        let cookie = request.headers()[header::COOKIE].to_str().unwrap();
-                        assert!(cookie.contains("session=fixture"));
-                        assert!(cookie.contains("csrf_token=token"));
-                        assert!(cookie.contains("connect=fixture"));
-                        assert!(!cookie.contains("unrelated"));
-                        Json(json!({"relations": []}))
+            .route(
+                "/start",
+                get(|| async {
+                    let mut response = Html("Sign in fixture").into_response();
+                    for cookie in [
+                        "session=fixture; HttpOnly; Path=/",
+                        "csrf_token=token; HttpOnly; Path=/app/authproxy",
+                        "connect=fixture; HttpOnly; Path=/app/authproxy/vwag-weconnect/proxy/",
+                        "unrelated=private-details; HttpOnly; Path=/unrelated",
+                    ] {
+                        response
+                            .headers_mut()
+                            .append(header::SET_COOKIE, HttpHeaderValue::from_static(cookie));
                     }
-                }
-            }));
+                    response
+                }),
+            )
+            .route(
+                MYVOLKSWAGEN_PATH,
+                get(|| async { Html("Signed in fixture") }),
+            )
+            .route(
+                VEHICLES_PATH,
+                get({
+                    let checks = checks.clone();
+                    move |request: axum::extract::Request| {
+                        checks.fetch_add(1, Ordering::SeqCst);
+                        async move {
+                            let cookie = request.headers()[header::COOKIE].to_str().unwrap();
+                            assert!(cookie.contains("session=fixture"));
+                            assert!(cookie.contains("csrf_token=token"));
+                            assert!(cookie.contains("connect=fixture"));
+                            assert!(!cookie.contains("unrelated"));
+                            Json(json!({"relations": []}))
+                        }
+                    }
+                }),
+            );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
         let portal = Portal::fixture(base.clone());
         let mut command = find_browser(FIREFOX_NAMES.iter().copied()).unwrap();
         command.arg("--headless");
-        let mut browser = Browser::open(command, &format!("{base}/start")).await.unwrap();
+        let mut browser = Browser::open(command, &format!("{base}/start"))
+            .await
+            .unwrap();
         let profile = browser.profile.path().to_owned();
         assert_ne!(browser.completion_context, browser.login_context);
         timeout(Duration::from_secs(10), async {
             loop {
-                if browser.cookies(vec![format!("{base}{VEHICLES_PATH}")]).await.unwrap().is_some() {
+                if browser
+                    .cookies(vec![format!("{base}{VEHICLES_PATH}")])
+                    .await
+                    .unwrap()
+                    .is_some()
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-        }).await.unwrap();
-        assert!(timeout(Duration::from_millis(200), authenticated_cookie(&mut browser, &portal, &base)).await.is_err());
+        })
+        .await
+        .unwrap();
+        assert!(
+            timeout(
+                Duration::from_millis(200),
+                authenticated_cookie(&mut browser, &portal, &base)
+            )
+            .await
+            .is_err()
+        );
         assert_eq!(checks.load(Ordering::SeqCst), 0);
         return_to_portal(&mut browser, &base).await;
-        let cookie = timeout(Duration::from_secs(10), complete_login(
-            browser, &portal, &base, std::future::pending(),
-        )).await.unwrap().unwrap();
+        let cookie = timeout(
+            Duration::from_secs(10),
+            complete_login(browser, &portal, &base, std::future::pending()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert!(cookie.is_sensitive());
         assert!(!profile.exists());
         let sessions = SessionStore::fixture();
@@ -605,16 +742,24 @@ mod tests {
 
         let mut command = find_browser(FIREFOX_NAMES.iter().copied()).unwrap();
         command.arg("--headless");
-        let mut browser = Browser::open(command, &format!("{base}/start")).await.unwrap();
+        let mut browser = Browser::open(command, &format!("{base}/start"))
+            .await
+            .unwrap();
         let profile = browser.profile.path().to_owned();
-        browser.bidi.command(
-            "browsingContext.navigate",
-            json!({
-                "context": browser.completion_context,
-                "url": format!("{}#cancel", browser.completion_url), "wait": "complete"
-            }),
-        ).await.unwrap();
-        let error = complete_login(browser, &portal, &base, std::future::pending()).await.unwrap_err();
+        browser
+            .bidi
+            .command(
+                "browsingContext.navigate",
+                json!({
+                    "context": browser.completion_context,
+                    "url": format!("{}#cancel", browser.completion_url), "wait": "complete"
+                }),
+            )
+            .await
+            .unwrap();
+        let error = complete_login(browser, &portal, &base, std::future::pending())
+            .await
+            .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert!(!profile.exists());
         assert_eq!(sessions.load().await.unwrap().unwrap(), cookie);

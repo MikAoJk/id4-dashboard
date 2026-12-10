@@ -237,9 +237,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         (Some(command), None) if command == "--help" || command == "-h" => {
             println!("Usage: cargo run -- [login]");
-            println!(
-                "  login    Sign in directly with VW using a separate browser window."
-            );
+            println!("  login    Sign in directly with VW using a separate browser window.");
             println!("  no args  Start the local dashboard.");
             println!(
                 "Sessions are stored only in {}. VW_BROWSER overrides the browser executable.",

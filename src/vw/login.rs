@@ -234,7 +234,9 @@ mod unix {
         find_browser(CHROMIUM_NAMES.iter().chain(FIREFOX_NAMES).copied())
     }
 
-    pub(super) fn find_browser(names: impl IntoIterator<Item = &'static str>) -> io::Result<Command> {
+    pub(super) fn find_browser(
+        names: impl IntoIterator<Item = &'static str>,
+    ) -> io::Result<Command> {
         let paths: Vec<PathBuf> = env::var_os("PATH")
             .map(|path| env::split_paths(&path).collect())
             .unwrap_or_default();
@@ -1080,12 +1082,16 @@ mod unix {
                     &session,
                     r#"(async () => {
                         const body = await fetch('/api/dashboard?vin=WVWZZZE2ZNE000001').then(response => response.json());
-                        body.report.warnings.warningLights = [{message: "<img src=x onerror=alert(1)>", system: {status: "reported"}}];
+                        body.report.warnings.warningLights = [
+                            {text: " Fyll p\u00e5 spylerv\u00e6ske. "},
+                            {text: "<img src=x onerror=alert(1)>"},
+                            {text: " "},
+                        ];
                         body.report.warnings.carCapturedTimestamp = null;
                         body.report.maintenance.carCapturedTimestamp = "invalid";
                         body.report.maintenance.inspectionDue_days = -5;
                         body.report.maintenance.inspectionDue_km = 0;
-                        body.report.maintenance.oilServiceDue_days = 30;
+                        body.report.maintenance.oilServiceDue_days = 0;
                         renderHealthReport(body.report, body.checked_at);
                         const result = [
                             document.getElementById('health-summary').dataset.state,
@@ -1108,7 +1114,9 @@ mod unix {
                     })()"#
                 ).await,
                 json!([
-                    "attention", "Noe b\u{00f8}r sjekkes", true, false,
+                    "attention",
+                    "Fyll p\u{00e5} spylerv\u{00e6}ske. <img src=x onerror=alert(1)>. \u{00c9}n varsellampe rapportert \u{2013} sjekk instrumentpanelet. Inspeksjon er p\u{00e5} overtid. Oljeservice er forfalt.",
+                    true, true,
                     "M\u{00e5}letidspunkt mangler", true,
                     ["unavailable", "unknown", "unknown", "unknown", "unknown", "unknown"],
                     "Ukjent", "unknown", true, ""
@@ -1157,10 +1165,22 @@ mod unix {
                             ["invalid interval", report({inspectionDue_days: value}), "unknown"]
                         ),
                     ];
-                    return cases.map(([name, value, expected]) => [name, healthCondition(value), expected])
+                    return cases.map(([name, value, expected]) => [name, healthSummary(value).state, expected])
                         .filter(([, actual, expected]) => actual !== expected);
                 })()"#).await,
                 json!([])
+            );
+            assert_eq!(
+                evaluate(&mut browser, &session, r#"[
+                    healthSummary({warnings: {warningLights: ["one", "two"]}, maintenance: {}}).text,
+                    healthSummary({warnings: {warningLights: []}, maintenance: {inspectionDue_km: 0}}).text,
+                    healthSummary({warnings: {warningLights: []}, maintenance: {oilServiceDue_days: 0, oilServiceDue_km: -1}}).text,
+                ]"#).await,
+                json!([
+                    "2 varsellamper rapportert \u{2013} sjekk instrumentpanelet.",
+                    "Inspeksjon er forfalt.",
+                    "Oljeservice er p\u{00e5} overtid.",
+                ])
             );
             assert_eq!(
                 evaluate(&mut browser, &session, r#"(async () => {
