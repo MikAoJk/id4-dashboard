@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <title>Koble til Volkswagen</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color: #19392f; background: #f3f5ef; }
+      body { max-width: 38rem; margin: 10vh auto; padding: 2rem; }
+      h1 { font-size: 2rem; }
+      p, li { line-height: 1.6; }
+      li { margin-bottom: 1rem; }
+      nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 2rem; }
+      a { padding: .8rem 1.2rem; border: 1px solid #19392f; border-radius: .5rem; color: inherit; }
+      a:first-child { background: #19392f; color: white; }
+    </style>
+  </head>
+  <body>
+    <h1>Koble til Volkswagen</h1>
+    <p>Norske myVolkswagen p&aring; volkswagen.no er &aring;pnet i en annen fane. Denne innloggingen brukes for hele dashboardet, inkludert Kj&oslash;ret&oslash;y Helserapport.</p>
+    <ol>
+      <li>Logg inn direkte hos Volkswagen og fullf&oslash;r eventuell bekreftelse.</li>
+      <li>Fullf&oslash;r eventuelle samtykker. Bilen m&aring; v&aelig;re knyttet til kontoen og aktivert i myVolkswagen f&oslash;r dashboardet kan hente bildata.</li>
+      <li>Innloggingen oppdages automatisk n&aring;r Volkswagen sender deg tilbake til myVolkswagen. Du trenger ikke lagre noe manuelt.</li>
+    </ol>
+    <p>Dashboardet leser ikke passordet ditt. Bare nettsteds&oslash;kten lagres i <code>/tmp/id4/vw-connect-no.cookie</code>, med filtilgang bare for din bruker. Ingen n&oslash;kkelring brukes. &Oslash;kten kan forsvinne n&aring;r systemet rydder <code>/tmp</code>; da logger du inn igjen. Ingen bilkommandoer sendes. Tilgjengelige data avhenger av bilen og VW Connect-tjenestene dine.</p>
+    <nav aria-label="Avbryt innlogging">
+      <a href="#cancel">Avbryt</a>
+    </nav>
+    <p>Vinduet lukkes automatisk n&aring;r innloggingen er bekreftet eller avbrutt. Innloggingen avbrytes etter 10 minutter.</p>
+  </body>
+</html>

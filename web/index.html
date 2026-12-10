@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="Ditt private ID.4-dashboard med data fra Volkswagen.">
+    <title>Min ID.4</title>
+    <link rel="icon" href="/web/8399.jpg">
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="page">
+      <main>
+        <section class="page-heading" aria-labelledby="page-title">
+          <div class="page-actions">
+            <button id="login" type="button" hidden>Logg inn hos Volkswagen</button>
+            <p id="refresh-status" class="refresh-status" role="status" aria-live="polite" hidden></p>
+          </div>
+        </section>
+
+        <p id="login-status" class="login-status" role="status" aria-live="polite" hidden></p>
+
+        <noscript><p class="notice">Aktiver JavaScript for &aring; hente data fra den lokale Rust-backenden.</p></noscript>
+        <section id="notice" class="notice" role="status" aria-live="polite">
+          <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+          <div><h2 id="status-title">Kontakter lokal backend</h2><p id="status-message">Ingen bildata er hentet enn&aring;.</p></div>
+        </section>
+
+        <div id="vehicle-picker" class="vehicle-picker" hidden>
+          <label for="vehicle">Velg bil</label>
+          <select id="vehicle"><option value="">Velg en bil</option></select>
+        </div>
+
+        <p id="data-freshness" class="data-freshness" role="status" title="Sist hentet fra Volkswagen, ikke bilens m&aring;letidspunkt." hidden></p>
+
+        <section class="dashboard" aria-label="Bildata">
+          <article class="car-card">
+            <div class="car-heading"><span class="eyebrow">DIN VOLKSWAGEN</span><span class="tag">ELEKTRISK</span></div>
+            <h2 id="vehicle-name">ID.4</h2>
+            <p id="vehicle-description">Venter p&aring; bekreftet datatilgang</p>
+            <img class="car" src="/web/8399.jpg" alt="Svart Volkswagen ID.4" width="821" height="450">
+          </article>
+
+          <article class="metric battery-card">
+            <p class="eyebrow">BATTERINIV&Aring;</p>
+            <p class="metric-value"><span id="battery-value">&mdash;</span><span class="unit">%</span></p>
+            <progress id="battery-progress" max="100" aria-label="Batteriniv&aring;" hidden></progress>
+            <p class="reading-time" data-time-for="battery">Ingen m&aring;ling</p>
+          </article>
+
+          <article class="metric range-card">
+            <p class="eyebrow">ESTIMERT REKKEVIDDE</p>
+            <p class="metric-value"><span id="range-value">&mdash;</span><span class="unit">km</span></p>
+            <p class="reading-time" data-time-for="range_km">Ingen m&aring;ling</p>
+          </article>
+
+          <article class="metric" data-charging-only hidden>
+            <p class="eyebrow">LADESTATUS</p>
+            <p id="charging-value" class="metric-text">Ikke oppgitt</p>
+            <p class="reading-time" data-time-for="charging_state">Ingen m&aring;ling</p>
+          </article>
+          <article class="metric" data-charging-only hidden>
+            <p class="eyebrow">LADEEFFEKT</p>
+            <p class="metric-value small"><span id="power-value">&mdash;</span><span class="unit">kW</span></p>
+            <p class="reading-time" data-time-for="charge_power_kw">Ingen m&aring;ling</p>
+          </article>
+          <article class="metric" data-charging-only hidden>
+            <p class="eyebrow">GJENV&AElig;RENDE LADETID</p>
+            <p id="remaining-value" class="metric-text">&mdash;</p>
+            <p class="reading-time" data-time-for="remaining_seconds">Ingen m&aring;ling</p>
+          </article>
+          <article class="metric odometer-card">
+            <p class="eyebrow">KILOMETERSTAND</p>
+            <p class="metric-value small"><span id="odometer-value">&mdash;</span><span class="unit">km</span></p>
+            <p class="reading-time" data-time-for="odometer_km">Ingen m&aring;ling</p>
+          </article>
+
+          <article id="health-report" class="metric health-card" aria-labelledby="health-report-title">
+            <h2 id="health-report-title" class="eyebrow">Kj&oslash;ret&oslash;y Helserapport</h2>
+            <p id="health-summary" class="health-summary" data-state="unknown" role="status" aria-live="polite" title="Sist rapporterte varsler og vedlikehold, ikke en sanntidskontroll av bilen.">Ukjent</p>
+            <p id="health-status" class="health-status" role="status" aria-live="polite">Logg inn hos Volkswagen for &aring; hente helserapporten.</p>
+            <div id="health-report-content" hidden>
+              <p id="health-reading-time" class="reading-time"></p>
+            </div>
+          </article>
+        </section>
+
+      </main>
+    </div>
+  </body>
+</html>
