@@ -1,3 +1,33 @@
+const USERNAME_ENV: &str = "VW_USERNAME";
+const PASSWORD_ENV: &str = "VW_PASSWORD";
+
+pub struct Credentials {
+    username: String,
+    password: String,
+}
+
+impl Credentials {
+    pub fn from_env() -> std::io::Result<Option<Self>> {
+        Self::from_values(std::env::var(USERNAME_ENV), std::env::var(PASSWORD_ENV))
+    }
+
+    fn from_values(
+        username: Result<String, std::env::VarError>,
+        password: Result<String, std::env::VarError>,
+    ) -> std::io::Result<Option<Self>> {
+        match (username, password) {
+            (Err(std::env::VarError::NotPresent), Err(std::env::VarError::NotPresent)) => Ok(None),
+            (Ok(username), Ok(password)) if !username.trim().is_empty() && !password.is_empty() => {
+                Ok(Some(Self { username, password }))
+            }
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Set both VW_USERNAME and VW_PASSWORD to nonempty text values, or leave both unset.",
+            )),
+        }
+    }
+}
+
 #[cfg(unix)]
 pub use unix::{authenticate, run};
 
@@ -15,6 +45,7 @@ pub async fn run(_: &crate::vw::session::SessionStore) -> std::io::Result<()> {
 #[cfg(not(unix))]
 pub async fn authenticate(
     sessions: &crate::vw::session::SessionStore,
+    _: Option<Credentials>,
     _: impl std::future::Future<Output = std::io::Result<()>>,
 ) -> std::io::Result<()> {
     run(sessions).await
@@ -22,7 +53,7 @@ pub async fn authenticate(
 
 #[cfg(unix)]
 mod unix {
-    use super::firefox;
+    use super::{Credentials, PASSWORD_ENV, USERNAME_ENV, firefox};
     use crate::{
         parse_cookie,
         vw::{
@@ -56,6 +87,7 @@ mod unix {
     };
 
     pub(super) const MAX_MESSAGE: u64 = 256 * 1024;
+    const IDENTITY_ORIGIN: &str = "https://identity.vwgroup.io";
     const CHROMIUM_NAMES: &[&str] = &[
         "google-chrome",
         "google-chrome-stable",
@@ -73,6 +105,10 @@ mod unix {
     pub(super) trait LoginBrowser: Send {
         fn portal_url(&mut self) -> impl Future<Output = io::Result<String>> + Send;
         fn check_cancelled(&mut self) -> impl Future<Output = io::Result<()>> + Send;
+        fn submit_credentials(
+            &mut self,
+            expression: String,
+        ) -> impl Future<Output = io::Result<bool>> + Send;
         fn cookies(
             &mut self,
             urls: Vec<String>,
@@ -90,6 +126,7 @@ mod unix {
         child: Child,
         devtools: DevTools,
         session_id: String,
+        login_session_id: Option<String>,
         completion_target_id: String,
         login_target_id: String,
         completion_url: String,
@@ -113,7 +150,7 @@ mod unix {
         println!("Sign-in is detected automatically and connects every card.");
         println!("Close the window or press Ctrl+C to cancel. Sign-in times out after 10 minutes.");
 
-        authenticate(sessions, tokio::signal::ctrl_c()).await?;
+        authenticate(sessions, None, tokio::signal::ctrl_c()).await?;
         println!(
             "VW session saved in {}. No password is stored.",
             crate::vw::session::COOKIE_FILE
@@ -124,15 +161,28 @@ mod unix {
 
     pub async fn authenticate(
         sessions: &SessionStore,
+        credentials: Option<Credentials>,
         cancellation: impl Future<Output = io::Result<()>>,
     ) -> io::Result<()> {
         let portal = Portal::new().map_err(io::Error::other)?;
-        let command = browser_command()?;
+        tokio::pin!(cancellation);
+        if credentials.is_some() {
+            let reuse = tokio::select! {
+                reuse = reusable_session(sessions, &portal) => reuse?,
+                signal = &mut cancellation => return signal.and_then(|()| Err(cancelled())),
+            };
+            if reuse {
+                return Ok(());
+            }
+        }
+        let mut command = browser_command()?;
+        command.env_remove(USERNAME_ENV).env_remove(PASSWORD_ENV);
         let cookie = if is_firefox(command.get_program()) {
             complete_login(
                 firefox::Browser::open(command, LOGIN_URL).await?,
                 &portal,
                 BASE,
+                credentials,
                 cancellation,
             )
             .await?
@@ -141,6 +191,7 @@ mod unix {
                 Browser::open(command, LOGIN_URL).await?,
                 &portal,
                 BASE,
+                credentials,
                 cancellation,
             )
             .await?
@@ -148,14 +199,28 @@ mod unix {
         sessions.save(&cookie).await
     }
 
+    async fn reusable_session(sessions: &SessionStore, portal: &Portal) -> io::Result<bool> {
+        match sessions.load().await {
+            Ok(Some(cookie)) => match portal.validate_session(&cookie).await {
+                Ok(()) => Ok(true),
+                Err(error) if error.code == "auth_required" => Ok(false),
+                Err(error) => Err(io::Error::other(error.message)),
+            },
+            Ok(None) => Ok(false),
+            Err(error) if error.code == "invalid_session" => Ok(false),
+            Err(error) => Err(io::Error::other(error.message)),
+        }
+    }
+
     pub(super) async fn complete_login(
         mut browser: impl LoginBrowser,
         portal: &Portal,
         base: &str,
+        credentials: Option<Credentials>,
         cancellation: impl Future<Output = io::Result<()>>,
     ) -> io::Result<HeaderValue> {
         let result = tokio::select! {
-            result = timeout(Duration::from_secs(600), authenticated_cookie(&mut browser, portal, base)) => result.unwrap_or_else(|_| Err(io::Error::new(
+            result = timeout(Duration::from_secs(600), authenticated_cookie(&mut browser, portal, base, credentials)) => result.unwrap_or_else(|_| Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "VW sign-in timed out. Start sign-in again to try again.",
             ))),
@@ -184,11 +249,28 @@ mod unix {
         browser: &mut impl LoginBrowser,
         portal: &Portal,
         base: &str,
+        mut credentials: Option<Credentials>,
     ) -> io::Result<HeaderValue> {
         let mut last_attempt: Option<Instant> = None;
         loop {
             let url = browser.portal_url().await?;
             browser.check_cancelled().await?;
+            if is_identity_login(&url)
+                && let Some(pending) = credentials.take()
+            {
+                let args = json!([pending.username, pending.password]);
+                let expression = format!("({})(...{args})", include_str!("login/submit.js"));
+                match browser.submit_credentials(expression).await {
+                    Ok(false) => credentials = Some(pending),
+                    Ok(true) => {}
+                    Err(_) => {
+                        // An interrupted command may already have submitted the form.
+                        eprintln!(
+                            "Could not confirm automatic VW sign-in. Continue in the sign-in window."
+                        );
+                    }
+                }
+            }
             if returned_to_portal(&url, base)
                 && last_attempt
                     .is_none_or(|attempted| attempted.elapsed() >= Duration::from_secs(5))
@@ -212,6 +294,15 @@ mod unix {
             }
             sleep(Duration::from_millis(500)).await;
         }
+    }
+
+    fn is_identity_login(url: &str) -> bool {
+        reqwest::Url::parse(url).is_ok_and(|url| {
+            url.origin().ascii_serialization() == IDENTITY_ORIGIN
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/u/login"
+        })
     }
 
     fn is_firefox(program: &OsStr) -> bool {
@@ -337,6 +428,7 @@ mod unix {
                     next_id: 0,
                 },
                 session_id: String::new(),
+                login_session_id: None,
                 completion_target_id: String::new(),
                 login_target_id: String::new(),
                 completion_url,
@@ -402,7 +494,7 @@ mod unix {
             portal: &Portal,
             base: &str,
         ) -> io::Result<HeaderValue> {
-            authenticated_cookie(self, portal, base).await
+            authenticated_cookie(self, portal, base, None).await
         }
 
         async fn check_cancelled(&mut self) -> io::Result<()> {
@@ -494,6 +586,36 @@ mod unix {
 
         async fn check_cancelled(&mut self) -> io::Result<()> {
             Browser::check_cancelled(self).await
+        }
+
+        async fn submit_credentials(&mut self, expression: String) -> io::Result<bool> {
+            if self.login_session_id.is_none() {
+                let attached = self
+                    .devtools
+                    .command(
+                        "Target.attachToTarget",
+                        json!({"targetId": self.login_target_id, "flatten": true}),
+                        None,
+                    )
+                    .await?;
+                self.login_session_id = Some(
+                    attached["sessionId"]
+                        .as_str()
+                        .ok_or_else(protocol_error)?
+                        .to_owned(),
+                );
+            }
+            let result = self
+                .devtools
+                .command(
+                    "Runtime.evaluate",
+                    json!({"expression": expression, "returnByValue": true}),
+                    self.login_session_id.as_deref(),
+                )
+                .await?;
+            result["result"]["value"]
+                .as_bool()
+                .ok_or_else(protocol_error)
         }
 
         async fn cookies(&mut self, urls: Vec<String>) -> io::Result<Option<HeaderValue>> {
@@ -600,6 +722,138 @@ mod unix {
             Arc,
             atomic::{AtomicBool, AtomicUsize, Ordering},
         };
+
+        #[test]
+        fn credential_configuration_is_opt_in_and_requires_both_values() {
+            use std::env::VarError::NotPresent;
+
+            assert!(
+                Credentials::from_values(Err(NotPresent), Err(NotPresent))
+                    .unwrap()
+                    .is_none()
+            );
+            for (username, password) in [
+                (Ok("driver@example.test".into()), Err(NotPresent)),
+                (Err(NotPresent), Ok("fixture".into())),
+                (Ok("  ".into()), Ok("fixture".into())),
+                (Ok("driver@example.test".into()), Ok(String::new())),
+            ] {
+                assert!(Credentials::from_values(username, password).is_err());
+            }
+            let credentials = Credentials::from_values(
+                Ok("driver@example.test".into()),
+                Ok(" fixture \\\" ".into()),
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(credentials.password, " fixture \\\" ");
+        }
+
+        #[tokio::test]
+        async fn auto_login_submits_once_and_only_on_the_identity_login_page() {
+            struct FixtureBrowser {
+                pages: std::vec::IntoIter<&'static str>,
+                page: String,
+                attempts: usize,
+            }
+
+            impl LoginBrowser for FixtureBrowser {
+                async fn portal_url(&mut self) -> io::Result<String> {
+                    self.page = self.pages.next().ok_or_else(cancelled)?.to_owned();
+                    Ok(self.page.clone())
+                }
+
+                async fn check_cancelled(&mut self) -> io::Result<()> {
+                    Ok(())
+                }
+
+                async fn submit_credentials(&mut self, expression: String) -> io::Result<bool> {
+                    assert!(
+                        self.page
+                            .starts_with("https://identity.vwgroup.io/u/login?state=")
+                    );
+                    assert!(
+                        expression
+                            .ends_with(r#"(...["driver@example.test","synthetic\"password"])"#)
+                    );
+                    self.attempts += 1;
+                    // The first evaluation finds a form that is not ready yet.
+                    Ok(self.attempts == 2)
+                }
+
+                async fn cookies(&mut self, _: Vec<String>) -> io::Result<Option<HeaderValue>> {
+                    unreachable!("the fixture never returns to the dashboard");
+                }
+
+                async fn close(self) -> io::Result<()> {
+                    Ok(())
+                }
+            }
+
+            let mut browser = FixtureBrowser {
+                pages: vec![
+                    "https://identity.vwgroup.io.example.test/u/login",
+                    "http://identity.vwgroup.io/u/login",
+                    "https://identity.vwgroup.io/u/mfa",
+                    "https://identity.vwgroup.io/u/login?state=1",
+                    "https://identity.vwgroup.io/u/login?state=2",
+                    "https://identity.vwgroup.io/u/login?state=3",
+                ]
+                .into_iter(),
+                page: String::new(),
+                attempts: 0,
+            };
+            let credentials = Credentials {
+                username: "driver@example.test".into(),
+                password: "synthetic\"password".into(),
+            };
+            let result = authenticated_cookie(
+                &mut browser,
+                &Portal::fixture(BASE.into()),
+                BASE,
+                Some(credentials),
+            )
+            .await;
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert_eq!(browser.attempts, 2);
+        }
+
+        #[tokio::test]
+        async fn startup_reuses_valid_session_but_not_missing_or_expired_session() {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            let portal = Portal::fixture(format!("http://{}", listener.local_addr().unwrap()));
+            let endpoint = Router::new().route(
+                VEHICLES_PATH,
+                get(|request: Request| async move {
+                    if request.headers()[header::COOKIE]
+                        .to_str()
+                        .unwrap()
+                        .contains("session=expired")
+                    {
+                        StatusCode::UNAUTHORIZED.into_response()
+                    } else {
+                        Json(json!({"relations": [], "isCompleteResponse": true})).into_response()
+                    }
+                }),
+            );
+            let server =
+                tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+            let sessions = SessionStore::fixture();
+            assert!(!reusable_session(&sessions, &portal).await.unwrap());
+            for (session, reusable) in [("current", true), ("expired", false)] {
+                let cookie =
+                    parse_cookie(&format!("session={session}; csrf_token=fixture")).unwrap();
+                sessions.save(&cookie).await.unwrap();
+                assert_eq!(
+                    reusable_session(&sessions, &portal).await.unwrap(),
+                    reusable
+                );
+                assert_eq!(sessions.load().await.unwrap(), Some(cookie));
+            }
+            server.abort();
+        }
 
         #[test]
         fn firefox_executables_select_the_native_backend() {

@@ -114,10 +114,11 @@ impl LoginReply {
 }
 
 impl Login {
-    fn start(&mut self, sessions: SessionStore) {
+    fn start(&mut self, sessions: SessionStore, credentials: Option<login::Credentials>) {
         let (cancel, mut cancelled) = watch::channel(false);
+        let automatic = credentials.is_some();
         let task = tokio::spawn(async move {
-            login::authenticate(&sessions, async move {
+            login::authenticate(&sessions, credentials, async move {
                 cancelled
                     .wait_for(|cancel| *cancel)
                     .await
@@ -129,7 +130,11 @@ impl Login {
         self.pending = Some(PendingLogin { cancel, task });
         self.reply = LoginReply {
             state: LoginState::Running,
-            message: "Logg inn i det norske myVolkswagen-vinduet og fullfør eventuelle bekreftelser. Innloggingen oppdages automatisk og lagres i /tmp/id4. Samme innlogging brukes for alle kort.",
+            message: if automatic {
+                "Sjekker den lagrede Volkswagen-økten. Logg inn i nettleservinduet hvis automatisk innlogging ikke fullføres, og fullfør eventuelle bekreftelser."
+            } else {
+                "Logg inn i det norske myVolkswagen-vinduet og fullfør eventuelle bekreftelser. Innloggingen oppdages automatisk og lagres i /tmp/id4. Samme innlogging brukes for alle kort."
+            },
         };
     }
 
@@ -243,6 +248,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "Sessions are stored only in {}. VW_BROWSER overrides the browser executable.",
                 session::COOKIE_FILE
             );
+            println!("Set VW_USERNAME and VW_PASSWORD for automatic dashboard sign-in on startup.");
             return Ok(());
         }
         _ => return Err("Usage: cargo run -- [login]".into()),
@@ -259,9 +265,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         cache: Mutex::new(Cache::default()),
         login: Mutex::new(Login::default()),
     });
+    let credentials = login::Credentials::from_env()?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    if let Some(credentials) = credentials {
+        app.login
+            .lock()
+            .await
+            .start(app.sessions.clone(), Some(credentials));
+    }
     println!("ID.4-dashboard: http://127.0.0.1:{port}");
-    println!("Local access only. VW session credentials are never served to the browser.");
     let result = axum::serve(listener, router(app.clone()))
         .with_graceful_shutdown(async {
             if let Err(error) = tokio::signal::ctrl_c().await {
@@ -367,7 +379,7 @@ async fn start_login(State(app): State<Arc<App>>) -> (StatusCode, Json<LoginRepl
     let mut login = app.login.lock().await;
     login.status(&app.cache).await;
     if login.pending.is_none() {
-        login.start(app.sessions.clone());
+        login.start(app.sessions.clone(), None);
     }
     (StatusCode::ACCEPTED, Json(login.reply.clone()))
 }

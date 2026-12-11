@@ -234,6 +234,23 @@ impl LoginBrowser for Browser {
         self.portal_url().await.map(|_| ())
     }
 
+    async fn submit_credentials(&mut self, expression: String) -> io::Result<bool> {
+        let result = self
+            .bidi
+            .command(
+                "script.evaluate",
+                json!({
+                    "expression": expression,
+                    "target": {"context": self.login_context},
+                    "awaitPromise": false
+                }),
+            )
+            .await?;
+        result["result"]["value"]
+            .as_bool()
+            .ok_or_else(protocol_error)
+    }
+
     async fn cookies(&mut self, urls: Vec<String>) -> io::Result<Option<HeaderValue>> {
         let result = self
             .bidi
@@ -720,7 +737,7 @@ mod tests {
         assert!(
             timeout(
                 Duration::from_millis(200),
-                authenticated_cookie(&mut browser, &portal, &base)
+                authenticated_cookie(&mut browser, &portal, &base, None)
             )
             .await
             .is_err()
@@ -729,7 +746,7 @@ mod tests {
         return_to_portal(&mut browser, &base).await;
         let cookie = timeout(
             Duration::from_secs(10),
-            complete_login(browser, &portal, &base, std::future::pending()),
+            complete_login(browser, &portal, &base, None, std::future::pending()),
         )
         .await
         .unwrap()
@@ -757,7 +774,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let error = complete_login(browser, &portal, &base, std::future::pending())
+        let error = complete_login(browser, &portal, &base, None, std::future::pending())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
