@@ -1188,7 +1188,7 @@ mod unix {
             *dashboard_state.lock().unwrap() = "ready";
             state.store(2, Ordering::SeqCst);
             wait_for_page(&mut browser, &session,
-                "document.getElementById('battery-value').textContent === '72' && !document.getElementById('login').disabled && document.getElementById('login').hidden && document.getElementById('notice').hidden && !document.getElementById('data-freshness').hidden && document.getElementById('data-freshness').textContent === 'Data hentet for 2 minutter siden'"
+                "document.getElementById('battery-level').value === 72 && !document.getElementById('login').disabled && document.getElementById('login').hidden && document.getElementById('notice').hidden && !document.getElementById('data-freshness').hidden && document.getElementById('data-freshness').textContent === 'Data hentet for 2 minutter siden'"
             ).await;
             release_slow.notify_one();
             sleep(Duration::from_millis(100)).await;
@@ -1196,10 +1196,10 @@ mod unix {
                 evaluate(
                     &mut browser,
                     &session,
-                    "document.getElementById('battery-value').textContent"
+                    "document.getElementById('battery-level').value"
                 )
                 .await,
-                "72"
+                72
             );
 
             *dashboard_state.lock().unwrap() = "auth_required";
@@ -1244,7 +1244,7 @@ mod unix {
             *dashboard_state.lock().unwrap() = "ready";
             state.store(2, Ordering::SeqCst);
             wait_for_page(&mut browser, &session,
-                "document.getElementById('battery-value').textContent === '72' && !document.getElementById('login').disabled && document.getElementById('login').hidden"
+                "document.getElementById('battery-level').value === 72 && !document.getElementById('login').disabled && document.getElementById('login').hidden"
             ).await;
             assert!(queries.lock().unwrap().last().unwrap().is_none());
 
@@ -1284,10 +1284,10 @@ mod unix {
                     evaluate(
                         &mut browser,
                         &session,
-                        "document.getElementById('battery-value').textContent"
+                        "document.getElementById('battery-bar').hidden"
                     )
                     .await,
-                    "\u{2014}"
+                    true
                 );
             }
             assert_eq!(starts.load(Ordering::SeqCst), 4);
@@ -1523,7 +1523,7 @@ mod unix {
                             results.push([
                                 document.getElementById('health-report').dataset.state,
                                 document.getElementById('health-report-content').hidden,
-                                document.getElementById('battery-value').textContent,
+                                document.getElementById('battery-bar').hidden,
                                 document.getElementById('health-summary').dataset.state,
                             ]);
                         } finally {
@@ -1538,7 +1538,7 @@ mod unix {
                     ["ready", true, false, "unknown"],
                     ["ready", false, false, "unknown"], ["partial_data", true, false, "unknown"],
                     ["rate_limited", true, false, "unknown", true],
-                    ["error", true, "\u{2014}", "unknown"]
+                    ["error", true, true, "unknown"]
                 ])
             );
             assert_eq!(
@@ -1623,7 +1623,7 @@ mod unix {
                             initiallyHidden,
                             counts,
                             visibleCount(),
-                            ["battery-value", "range-value", "odometer-value"].every(id =>
+                            ["battery-level", "range-value", "odometer-value"].every(id =>
                                 getComputedStyle(document.getElementById(id).closest('.metric')).display !== 'none'
                             ),
                         ];
@@ -1631,6 +1631,48 @@ mod unix {
                 )
                 .await,
                 json!([true, [0, 0, 0, 0, 3, 0, 0, 0, 3, 0, 3], 0, true])
+            );
+            assert_eq!(
+                evaluate(
+                    &mut browser,
+                    &session,
+                    r#"(() => {
+                        const meter = document.querySelector('.battery-card meter');
+                        const percent = document.getElementById('battery-percent');
+                        const levels = [0, 72.5, 100, null].map(value => {
+                            renderTelemetry({battery: value === null ? null : {value}});
+                            return [
+                                meter.getBoundingClientRect().height > 0,
+                                meter.value,
+                                percent.getBoundingClientRect().height > 0 &&
+                                    getComputedStyle(percent).visibility === 'visible',
+                                percent.textContent,
+                            ];
+                        });
+                        return [
+                            meter.min,
+                            meter.max,
+                            levels,
+                            !meter.hasAttribute('title'),
+                            !meter.hasAttribute('value'),
+                            document.querySelector('[data-time-for="battery"]').textContent,
+                        ];
+                    })()"#
+                )
+                .await,
+                json!([
+                    0,
+                    100,
+                    [
+                        [true, 0, true, "0 %"],
+                        [true, 72.5, true, "72,5 %"],
+                        [true, 100, true, "100 %"],
+                        [false, 0, false, ""]
+                    ],
+                    true,
+                    true,
+                    "Ingen m\u{00e5}ling"
+                ])
             );
             for width in [320, 760, 761, 1280] {
                 browser
@@ -1647,6 +1689,7 @@ mod unix {
                         &mut browser,
                         &session,
                         r#"(() => {
+                            renderTelemetry({battery: {value: 72}});
                             const dashboard = document.querySelector('.dashboard');
                             const card = document.getElementById('odometer-value').closest('.metric');
                             const heading = card.querySelector('.eyebrow');
@@ -1659,6 +1702,14 @@ mod unix {
                             const imageBounds = image.getBoundingClientRect();
                             const health = document.getElementById('health-report');
                             const healthHeading = document.getElementById('health-report-title');
+                            const meter = document.getElementById('battery-level');
+                            const body = meter.closest('.battery-body');
+                            const terminal = document.querySelector('.battery-terminal');
+                            const bodyBounds = body.getBoundingClientRect();
+                            const terminalBounds = terminal.getBoundingClientRect();
+                            const batteryHeading = meter.closest('.battery-card').querySelector('.eyebrow').getBoundingClientRect();
+                            const meterBounds = meter.getBoundingClientRect();
+                            const percentBounds = document.getElementById('battery-percent').getBoundingClientRect();
                             return [
                                 Math.abs(card.getBoundingClientRect().width - expectedWidth) < 1,
                                 heading.textContent === 'KILOMETERSTAND',
@@ -1670,11 +1721,24 @@ mod unix {
                                 imageBounds.left >= car.left && imageBounds.right <= car.right,
                                 Math.abs(health.getBoundingClientRect().width - expectedWidth) < 1,
                                 healthHeading.textContent === 'Kj\u00f8ret\u00f8y Helserapport' && healthHeading.scrollWidth <= healthHeading.clientWidth,
+                                meterBounds.height >= 20 &&
+                                    meterBounds.left > bodyBounds.left && meterBounds.right < bodyBounds.right &&
+                                    parseFloat(getComputedStyle(body).borderRightWidth) >= 2,
+                                terminalBounds.width > 0 && terminalBounds.height > 0 &&
+                                    terminalBounds.height < bodyBounds.height &&
+                                    Math.abs(terminalBounds.left - bodyBounds.right) < 1 &&
+                                    Math.abs(terminalBounds.top + terminalBounds.bottom - bodyBounds.top - bodyBounds.bottom) < 2 &&
+                                    getComputedStyle(terminal).backgroundColor === getComputedStyle(body).borderRightColor &&
+                                    bodyBounds.left >= batteryHeading.left && terminalBounds.right <= batteryHeading.right,
+                                percentBounds.width > 0 && percentBounds.height > 0 &&
+                                    percentBounds.bottom <= bodyBounds.top &&
+                                    bodyBounds.top - percentBounds.bottom <= 8 &&
+                                    Math.abs(percentBounds.left + percentBounds.right - bodyBounds.left - bodyBounds.right) < 2,
                             ];
                         })()"#
                     )
                     .await,
-                    json!([true, true, true, true, true, true, true, true, true, true]),
+                    json!([true, true, true, true, true, true, true, true, true, true, true, true, true]),
                     "Dashboard card layout at {width}px"
                 );
             }
@@ -1837,7 +1901,7 @@ mod unix {
                                 loading,
                                 document.getElementById('vehicle').disabled,
                                 document.getElementById('notice').hidden,
-                                document.getElementById('battery-value').textContent,
+                                document.getElementById('battery-bar').hidden,
                                 document.getElementById('data-freshness').hidden,
                             ];
                         } finally {
@@ -1851,7 +1915,7 @@ mod unix {
                     false,
                     false,
                     false,
-                    "\u{2014}",
+                    true,
                     true
                 ])
             );
@@ -1860,10 +1924,10 @@ mod unix {
                 evaluate(
                     &mut browser,
                     &session,
-                    "load().then(() => [document.getElementById('notice').hidden, document.getElementById('battery-value').textContent, document.getElementById('data-freshness').hidden, document.getElementById('data-freshness').textContent])"
+                    "load().then(() => [document.getElementById('notice').hidden, document.getElementById('battery-level').value, document.getElementById('data-freshness').hidden, document.getElementById('data-freshness').textContent])"
                 )
                 .await,
-                json!([true, "72", false, "Data hentet for 2 minutter siden"])
+                json!([true, 72, false, "Data hentet for 2 minutter siden"])
             );
             state.store(0, Ordering::SeqCst);
             browser
@@ -1934,7 +1998,7 @@ mod unix {
             wait_for_page(
                 &mut browser,
                 &session,
-                "typeof testClock !== 'undefined' && testClock.requests === 1 && !loading && document.getElementById('battery-value').textContent === '72' && document.getElementById('login').hidden && document.getElementById('login-status').textContent === ''",
+                "typeof testClock !== 'undefined' && testClock.requests === 1 && !loading && document.getElementById('battery-level').value === 72 && document.getElementById('login').hidden && document.getElementById('login-status').textContent === ''",
             )
             .await;
             let before_automatic = queries.lock().unwrap().len();
@@ -2008,10 +2072,10 @@ mod unix {
                 evaluate(
                     &mut browser,
                     &session,
-                    "(async () => { await testClock.advance(600000); return [testClock.requests, testClock.timerCount, document.getElementById('notice').hidden, document.getElementById('battery-value').textContent]; })()"
+                    "(async () => { await testClock.advance(600000); return [testClock.requests, testClock.timerCount, document.getElementById('notice').hidden, document.getElementById('battery-level').value]; })()"
                 )
                 .await,
-                json!([6, 2, true, "72"])
+                json!([6, 2, true, 72])
             );
             assert_eq!(queries.lock().unwrap().len(), before_automatic + 5);
             browser.close().await.unwrap();

@@ -288,7 +288,16 @@ function renderTelemetry(telemetry, checkedAt) {
   const freshness = byId("data-freshness");
   freshness.hidden = !telemetry || !Number.isFinite(fetchedAt);
   freshness.textContent = freshness.hidden ? "" : `Data hentet ${formatFetchAge(fetchedAt)}`;
-  byId("battery-value").textContent = metricNumber(data.battery);
+  const meter = byId("battery-level");
+  const charge = data.battery?.value;
+  const hasCharge = Number.isFinite(charge) && charge >= meter.min && charge <= meter.max;
+  if (hasCharge) {
+    meter.value = charge;
+  } else {
+    meter.removeAttribute("value");
+  }
+  byId("battery-percent").textContent = hasCharge ? `${numberFormat.format(charge)} %` : "";
+  byId("battery-bar").hidden = !hasCharge;
   byId("range-value").textContent = metricNumber(data.range_km);
   byId("power-value").textContent = metricNumber(data.charge_power_kw);
   byId("odometer-value").textContent = metricNumber(data.odometer_km);
@@ -302,13 +311,9 @@ function renderTelemetry(telemetry, checkedAt) {
   byId("charging-value").textContent = Object.hasOwn(chargingStates, state)
     ? chargingStates[state]
     : "Ikke oppgitt";
-  const battery = data.battery;
-  byId("battery-progress").hidden = !battery || !Number.isFinite(battery.value);
-  if (battery && Number.isFinite(battery.value)) {
-    byId("battery-progress").value = battery.value;
-  }
   for (const element of document.querySelectorAll("[data-time-for]")) {
-    renderReadingTime(element, data[element.dataset.timeFor]);
+    const metric = element.dataset.timeFor;
+    renderReadingTime(element, metric === "battery" && !hasCharge ? null : data[metric]);
   }
 }
 

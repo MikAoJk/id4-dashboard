@@ -71,10 +71,14 @@ select { max-width: 100%; padding: 10px 32px 10px 12px; border: 1px solid var(--
 .metric-text { margin: 22px 0 14px; font-size: 21px; line-height: 1.4; font-weight: 500; letter-spacing: -.5px; overflow-wrap: anywhere; }
 .reading-time { margin: auto 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
 .reading-time[data-stale="true"] { color: #98501e; }
-progress { appearance: none; display: block; border: 0; width: 100%; height: 5px; border-radius: 5px; overflow: hidden; background: #cad9b8; margin-bottom: 12px; }
-progress::-webkit-progress-bar { background: #cad9b8; }
-progress::-webkit-progress-value { background: #426b38; border-radius: 5px; }
-progress::-moz-progress-bar { background: #426b38; border-radius: 5px; }
+.battery-bar { display: grid; grid-template-columns: 8px minmax(0, 1fr) 8px; row-gap: 4px; align-items: center; align-self: center; width: min(100%, 180px); margin: 12px 0 14px; }
+.battery-body { grid-area: 2 / 2; padding: 2px; border: 2px solid var(--green); border-radius: 6px; }
+.battery-terminal { grid-area: 2 / 3; height: 12px; border-radius: 0 3px 3px 0; background: var(--green); }
+.battery-bar meter { appearance: none; display: block; width: 100%; height: 20px; border: 0; border-radius: 2px; overflow: hidden; background: #cad9b8; }
+.battery-bar meter::-webkit-meter-bar { background: transparent; border: 0; border-radius: 0; }
+.battery-bar meter::-webkit-meter-optimum-value { background: var(--green); border-radius: 0; }
+.battery-bar meter::-moz-meter-bar { background: var(--green); }
+.battery-percent { grid-area: 1 / 2; justify-self: center; color: var(--green); font-size: 13px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
 .data-note { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 24px 0; margin-top: 28px; }
 .data-note h2 { font-size: 14px; margin: 0 0 7px; font-weight: 600; }
 .data-note p { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 0; max-width: 470px; }
@@ -95,9 +99,8 @@ footer span:first-child { letter-spacing: 1.5px; font-weight: 650; }
 
 @media (min-width: 761px) {
   .battery-card, .range-card { grid-column: span 2; }
-  .battery-card .metric-value, .range-card .metric-value { font-size: 50px; }
+  .range-card .metric-value { font-size: 50px; }
   .battery-card, .range-card { position: relative; }
-  .battery-card progress { max-width: 220px; }
 }
 
 @media (max-width: 760px) {

@@ -45,8 +45,13 @@
 
           <article class="metric battery-card">
             <p class="eyebrow">BATTERINIV&Aring;</p>
-            <p class="metric-value"><span id="battery-value">&mdash;</span><span class="unit">%</span></p>
-            <progress id="battery-progress" max="100" aria-label="Batteriniv&aring;" hidden></progress>
+            <div id="battery-bar" class="battery-bar" hidden>
+              <span id="battery-percent" class="battery-percent" aria-hidden="true"></span>
+              <div class="battery-body">
+                <meter id="battery-level" min="0" max="100" aria-label="Batteriniv&aring;"></meter>
+              </div>
+              <span class="battery-terminal" aria-hidden="true"></span>
+            </div>
             <p class="reading-time" data-time-for="battery">Ingen m&aring;ling</p>
           </article>
 
