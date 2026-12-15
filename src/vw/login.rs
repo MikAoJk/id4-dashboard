@@ -322,7 +322,7 @@ mod unix {
             }
             return Ok(Command::new(browser));
         }
-        find_browser(CHROMIUM_NAMES.iter().chain(FIREFOX_NAMES).copied())
+        find_browser(FIREFOX_NAMES.iter().chain(CHROMIUM_NAMES).copied())
     }
 
     pub(super) fn find_browser(
@@ -359,9 +359,14 @@ mod unix {
         find_browser(CHROMIUM_NAMES.iter().copied())
     }
 
-    pub(super) fn login_profile() -> io::Result<(TempDir, String)> {
+    pub(super) fn login_profile(root: Option<&Path>) -> io::Result<(TempDir, String)> {
         use std::os::unix::fs::PermissionsExt;
-        let profile = tempfile::Builder::new().prefix("id4-vw-login-").tempdir()?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("id4-vw-login-");
+        let profile = match root {
+            Some(root) => builder.tempdir_in(root)?,
+            None => builder.tempdir()?,
+        };
         std::fs::set_permissions(profile.path(), std::fs::Permissions::from_mode(0o700))?;
         let completion_page = profile.path().join("login.html");
         std::fs::write(&completion_page, include_str!("../../web/login.html"))?;
@@ -388,7 +393,7 @@ mod unix {
 
     impl Browser {
         async fn open(mut command: Command, base: &str) -> io::Result<Self> {
-            let (profile, completion_url) = login_profile()?;
+            let (profile, completion_url) = login_profile(None)?;
             let (parent, child) = StdUnixStream::pair()?;
             parent.set_nonblocking(true)?;
             let child: OwnedFd = child.into();

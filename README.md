@@ -24,12 +24,12 @@ and refreshes every 10 minutes while the dashboard is visible.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `ID4_PORT` | `8080` | Local dashboard port on `127.0.0.1`. Use an integer from `1` to `65535`. |
-| `VW_BROWSER` | Auto-detected | Browser executable for Volkswagen sign-in. Use a name on `PATH` (for example, `firefox`) or an absolute path. If unset, the dashboard looks for Chrome/Chromium first, then Firefox. |
+| `VW_BROWSER` | Auto-detected | Browser executable for Volkswagen sign-in. Use a name on `PATH` (for example, `firefox`) or an absolute path. If unset, the dashboard looks for Firefox first, then Chrome/Chromium. |
 | `VW_USERNAME` | Unset | Volkswagen ID email address. Set together with `VW_PASSWORD` to enable automatic sign-in on startup. |
 | `VW_PASSWORD` | Unset | Volkswagen ID password. Set together with `VW_USERNAME` to enable automatic sign-in on startup. Supply it through your launcher or a secret manager; don't put it on the command line or commit it. |
 
 Set these variables in the environment of the dashboard process before running
-`cargo run`. 
+`cargo run`.
 
 
 ## Development commands

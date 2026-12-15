@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod snap;
+
 use super::unix::{
     LoginBrowser, MAX_MESSAGE, cancelled, cookie_header, login_profile, stop_browser,
 };
@@ -75,7 +78,12 @@ enum BytesValue {
 
 impl Browser {
     pub(super) async fn open(mut command: Command, base: &str) -> io::Result<Self> {
-        let (profile, completion_url) = login_profile()?;
+        #[cfg(target_os = "linux")]
+        let (profile, completion_url) =
+            login_profile(snap::profile_root(command.get_program())?.as_deref())?;
+        #[cfg(not(target_os = "linux"))]
+        let (profile, completion_url) = login_profile(None)?;
+
         command
             .args(["--no-remote", "--remote-debugging-port", "0", "--profile"])
             .arg(profile.path())
